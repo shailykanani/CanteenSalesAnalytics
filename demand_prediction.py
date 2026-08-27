@@ -1,245 +1,270 @@
 import pandas as pd
-
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import OneHotEncoder
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
+import numpy as np
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.preprocessing import LabelEncoder
 
 
-# ==========================================
-# FOOD DEMAND PREDICTION SYSTEM
-# ==========================================
+def prepare_data(df):
 
-print("=" * 60)
-print("FOOD DEMAND PREDICTION SYSTEM")
-print("=" * 60)
+    data = df.copy()
 
+    data.columns = data.columns.str.strip()
 
-# ==========================================
-# 1. LOAD DATASET
-# ==========================================
+    # Date
+    data["date"] = pd.to_datetime(
+        data["date"],
+        errors="coerce"
+    )
 
-df = pd.read_csv("Balaji Fast Food Sales.csv")
+    data["day"] = data["date"].dt.day
+    data["month"] = data["date"].dt.month
+    data["day_of_week"] = data["date"].dt.dayofweek
 
-print("\nDataset loaded successfully!")
-print("Total records:", len(df))
+    # Time
+    time_values = pd.to_datetime(
+        data["time_of_sale"],
+        format="%H:%M:%S",
+        errors="coerce"
+    )
 
+    data["hour"] = time_values.dt.hour
 
-# ==========================================
-# 2. DATA CLEANING
-# ==========================================
+    data["hour"] = data["hour"].fillna(
+        data["hour"].median()
+    )
 
-# Convert date
-df["date"] = pd.to_datetime(
-    df["date"],
-    format="mixed",
-    dayfirst=True,
-    errors="coerce"
-)
+    # Transaction type
+    data["transaction_type"] = data[
+        "transaction_type"
+    ].fillna("Unknown")
 
-# Fill missing transaction type
-df["transaction_type"] = df["transaction_type"].fillna("Unknown")
+    # Remove missing values
+    data = data.dropna(
+        subset=[
+            "item_name",
+            "item_type",
+            "item_price",
+            "quantity"
+        ]
+    )
 
-# Remove duplicate records
-df = df.drop_duplicates()
-
-# Remove rows where date conversion failed
-df = df.dropna(subset=["date"])
-
-
-# ==========================================
-# 3. CREATE DATE FEATURES
-# ==========================================
-
-df["year"] = df["date"].dt.year
-df["month"] = df["date"].dt.month
-df["day"] = df["date"].dt.day
-df["day_of_week"] = df["date"].dt.dayofweek
+    return data
 
 
-# ==========================================
-# 4. SELECT FEATURES AND TARGET
-# ==========================================
+def get_time_period(hour):
 
-# Features used to predict demand
-X = df[
-    [
-        "item_name",
-        "item_type",
-        "item_price",
-        "transaction_type",
-        "time_of_sale",
-        "year",
-        "month",
-        "day_of_week"
-    ]
-]
+    if 5 <= hour < 12:
+        return "Morning"
 
-# Target variable
-y = df["quantity"]
+    elif 12 <= hour < 17:
+        return "Afternoon"
+
+    elif 17 <= hour < 21:
+        return "Evening"
+
+    else:
+        return "Night"
 
 
-# ==========================================
-# 5. CATEGORICAL AND NUMERICAL FEATURES
-# ==========================================
+def predict_demand(
+    df,
+    food_item,
+    time_period,
+    transaction_type
+):
 
-categorical_features = [
-    "item_name",
-    "item_type",
-    "transaction_type",
-    "time_of_sale"
-]
+    data = prepare_data(df)
 
-numerical_features = [
-    "item_price",
-    "year",
-    "month",
-    "day_of_week"
-]
+    # -----------------------------------------
+    # Convert time into period
+    # -----------------------------------------
 
+    data["time_period"] = data["hour"].apply(
+        get_time_period
+    )
 
-# ==========================================
-# 6. ENCODE CATEGORICAL DATA
-# ==========================================
+    # -----------------------------------------
+    # Encode transaction type
+    # -----------------------------------------
 
-preprocessor = ColumnTransformer(
-    transformers=[
-        (
-            "categorical",
-            OneHotEncoder(handle_unknown="ignore"),
-            categorical_features
+    transaction_encoder = LabelEncoder()
+
+    data["transaction_encoded"] = (
+        transaction_encoder.fit_transform(
+            data["transaction_type"].astype(str)
         )
-    ],
-    remainder="passthrough"
-)
+    )
 
+    # -----------------------------------------
+    # Encode time period
+    # -----------------------------------------
 
-# ==========================================
-# 7. CREATE RANDOM FOREST MODEL
-# ==========================================
+    time_encoder = LabelEncoder()
 
-model = RandomForestRegressor(
-    n_estimators=100,
-    random_state=42
-)
+    data["time_encoded"] = (
+        time_encoder.fit_transform(
+            data["time_period"]
+        )
+    )
 
+    # -----------------------------------------
+    # Filter food item
+    # -----------------------------------------
 
-# ==========================================
-# 8. CREATE ML PIPELINE
-# ==========================================
+    item_data = data[
+        data["item_name"].astype(str).str.lower().str.strip()
+        == str(food_item).lower().strip()
+    ].copy()
 
-pipeline = Pipeline(
-    steps=[
-        ("preprocessor", preprocessor),
-        ("model", model)
+    if item_data.empty:
+
+        raise ValueError(
+            f"No sales data found for {food_item}"
+        )
+
+    # -----------------------------------------
+    # Historical demand
+    # -----------------------------------------
+
+    item_data = item_data.sort_values("date")
+
+    item_data["previous_quantity"] = (
+        item_data["quantity"]
+        .shift(1)
+        .fillna(
+            item_data["quantity"].mean()
+        )
+    )
+
+    item_data["rolling_demand"] = (
+        item_data["quantity"]
+        .rolling(
+            window=5,
+            min_periods=1
+        )
+        .mean()
+    )
+
+    # -----------------------------------------
+    # Features
+    # -----------------------------------------
+
+    features = [
+        "item_price",
+        "day",
+        "month",
+        "day_of_week",
+        "hour",
+        "transaction_encoded",
+        "time_encoded",
+        "previous_quantity",
+        "rolling_demand"
     ]
-)
 
+    X = item_data[features]
 
-# ==========================================
-# 9. SPLIT DATA
-# ==========================================
+    y = item_data["quantity"]
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X,
-    y,
-    test_size=0.20,
-    random_state=42
-)
+    # -----------------------------------------
+    # Train model
+    # -----------------------------------------
 
-print("\nTraining records:", len(X_train))
-print("Testing records:", len(X_test))
+    model = RandomForestRegressor(
+        n_estimators=200,
+        max_depth=10,
+        random_state=42
+    )
 
+    model.fit(X, y)
 
-# ==========================================
-# 10. TRAIN MODEL
-# ==========================================
+    # -----------------------------------------
+    # Select transaction encoding
+    # -----------------------------------------
 
-print("\nTraining Random Forest model...")
+    if transaction_type in transaction_encoder.classes_:
 
-pipeline.fit(X_train, y_train)
+        transaction_value = (
+            transaction_encoder.transform(
+                [transaction_type]
+            )[0]
+        )
 
-print("Model trained successfully!")
+    else:
 
+        transaction_value = 0
 
-# ==========================================
-# 11. MAKE PREDICTIONS
-# ==========================================
+    # -----------------------------------------
+    # Select time encoding
+    # -----------------------------------------
 
-y_pred = pipeline.predict(X_test)
+    if time_period in time_encoder.classes_:
 
+        time_value = (
+            time_encoder.transform(
+                [time_period]
+            )[0]
+        )
 
-# ==========================================
-# 12. MODEL EVALUATION
-# ==========================================
+    else:
 
-mae = mean_absolute_error(y_test, y_pred)
+        time_value = 0
 
-mse = mean_squared_error(y_test, y_pred)
+    # -----------------------------------------
+    # Use average/latest values
+    # -----------------------------------------
 
-rmse = mse ** 0.5
+    latest = item_data.iloc[-1]
 
-r2 = r2_score(y_test, y_pred)
+    prediction_input = pd.DataFrame({
 
+        "item_price": [
+            item_data["item_price"].mean()
+        ],
 
-print("\n" + "=" * 60)
-print("MODEL EVALUATION")
-print("=" * 60)
+        "day": [
+            latest["day"]
+        ],
 
-print("Mean Absolute Error (MAE):", round(mae, 2))
-print("Root Mean Squared Error (RMSE):", round(rmse, 2))
-print("R² Score:", round(r2, 2))
+        "month": [
+            latest["month"]
+        ],
 
+        "day_of_week": [
+            latest["day_of_week"]
+        ],
 
-# ==========================================
-# 13. SAMPLE PREDICTIONS
-# ==========================================
+        "hour": [
+            latest["hour"]
+        ],
 
-results = X_test.copy()
+        "transaction_encoded": [
+            transaction_value
+        ],
 
-results["Actual Quantity"] = y_test.values
-results["Predicted Quantity"] = y_pred.round(2)
+        "time_encoded": [
+            time_value
+        ],
 
-print("\n" + "=" * 60)
-print("SAMPLE DEMAND PREDICTIONS")
-print("=" * 60)
+        "previous_quantity": [
+            latest["quantity"]
+        ],
 
-print(results.head(10))
+        "rolling_demand": [
+            latest["rolling_demand"]
+        ]
 
+    })
 
-# ==========================================
-# 14. PREDICT DEMAND FOR A NEW ORDER
-# ==========================================
+    prediction = model.predict(
+        prediction_input
+    )[0]
 
-new_data = pd.DataFrame(
-    {
-        "item_name": ["Vadapav"],
-        "item_type": ["Fastfood"],
-        "item_price": [20],
-        "transaction_type": ["Cash"],
-        "time_of_sale": ["Afternoon"],
-        "year": [2023],
-        "month": [3],
-        "day_of_week": [2]
-    }
-)
+    prediction = max(
+        0,
+        prediction
+    )
 
-predicted_quantity = pipeline.predict(new_data)[0]
-
-print("\n" + "=" * 60)
-print("NEW FOOD DEMAND PREDICTION")
-print("=" * 60)
-
-print("Food Item: Vadapav")
-print("Predicted Demand:", round(predicted_quantity, 2), "units")
-
-
-# ==========================================
-# PROJECT COMPLETED
-# ==========================================
-
-print("\n" + "=" * 60)
-print("FOOD DEMAND PREDICTION COMPLETED SUCCESSFULLY!")
-print("=" * 60)
+    return round(
+        float(prediction),
+        2
+    )

@@ -1,18 +1,14 @@
+import numpy as np
 import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import OneHotEncoder
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, r2_score
+from demand_prediction import predict_demand
 
 
-# ==========================================
+# ============================================================
 # PAGE CONFIGURATION
-# ==========================================
+# ============================================================
 
 st.set_page_config(
     page_title="Canteen Sales Analytics",
@@ -21,405 +17,680 @@ st.set_page_config(
 )
 
 
-# ==========================================
+# ============================================================
+# LOAD DATASET
+# ============================================================
+
+@st.cache_data
+def load_data():
+
+    df = pd.read_csv(
+        "Balaji Fast Food Sales.csv"
+    )
+
+    df.columns = df.columns.str.strip()
+
+    # Convert date column
+    df["date"] = pd.to_datetime(
+        df["date"],
+        errors="coerce"
+    )
+
+    return df
+
+
+# Load dataset
+df = load_data()
+
+
+# ============================================================
 # TITLE
-# ==========================================
+# ============================================================
 
-st.title("🍔 Canteen Sales Analytics & Food Demand Prediction")
+st.title(
+    "🍔 Canteen Sales Analytics & Food Demand Prediction"
+)
+
 st.write(
-    "Analyze canteen sales data and predict food demand using Machine Learning."
+    "Analyze canteen sales data and predict food demand "
+    "using Machine Learning."
 )
 
 
-# ==========================================
-# LOAD DATA
-# ==========================================
+# ============================================================
+# SIDEBAR NAVIGATION
+# ============================================================
 
-df = pd.read_csv("Balaji Fast Food Sales.csv")
-
-
-# ==========================================
-# DATA CLEANING
-# ==========================================
-
-df["date"] = pd.to_datetime(
-    df["date"],
-    format="mixed",
-    dayfirst=True,
-    errors="coerce"
-)
-
-df["transaction_type"] = df["transaction_type"].fillna("Unknown")
-
-df = df.drop_duplicates()
-
-df = df.dropna(subset=["date"])
-
-
-# ==========================================
-# CREATE DATE FEATURES
-# ==========================================
-
-df["year"] = df["date"].dt.year
-df["month"] = df["date"].dt.month
-df["day_of_week"] = df["date"].dt.dayofweek
-
-
-# ==========================================
-# SIDEBAR
-# ==========================================
-
-st.sidebar.title("📌 Navigation")
+st.sidebar.title("📊 Navigation")
 
 page = st.sidebar.radio(
     "Select Section",
     [
         "Dashboard",
-        "Sales Analytics",
+        "Sales Analysis",
+        "Food Analysis",
         "Demand Prediction"
     ]
 )
 
 
-# ==========================================
+# ============================================================
 # DASHBOARD
-# ==========================================
+# ============================================================
 
 if page == "Dashboard":
 
     st.header("📊 Canteen Sales Dashboard")
 
+    st.write(
+        "Overview of the canteen's sales performance."
+    )
+
+    # --------------------------------------------------------
+    # KEY METRICS
+    # --------------------------------------------------------
+
     total_orders = df["order_id"].nunique()
-    total_revenue = df["transaction_amount"].sum()
-    total_items = df["quantity"].sum()
-    average_order = df["transaction_amount"].mean()
+
+    total_quantity = df["quantity"].sum()
+
+    total_revenue = df[
+        "transaction_amount"
+    ].sum()
+
+    average_transaction = df[
+        "transaction_amount"
+    ].mean()
 
     col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric(
-        "🧾 Total Orders",
-        total_orders
-    )
-
-    col2.metric(
-        "💰 Total Revenue",
-        f"₹{total_revenue:,.0f}"
-    )
-
-    col3.metric(
-        "🍔 Items Sold",
-        total_items
-    )
-
-    col4.metric(
-        "💵 Avg. Order Value",
-        f"₹{average_order:,.2f}"
-    )
-
-    st.divider()
-
-    st.subheader("🏆 Top Selling Food Items")
-
-    item_sales = (
-        df.groupby("item_name")["quantity"]
-        .sum()
-        .sort_values(ascending=False)
-    )
-
-    st.bar_chart(item_sales)
-
-    st.subheader("⏰ Sales by Time of Day")
-
-    time_sales = (
-        df.groupby("time_of_sale")["transaction_amount"]
-        .sum()
-    )
-
-    st.bar_chart(time_sales)
-
-
-# ==========================================
-# SALES ANALYTICS
-# ==========================================
-
-elif page == "Sales Analytics":
-
-    st.header("📈 Sales Analytics")
-
-    # --------------------------------------
-    # Revenue by Food Item
-    # --------------------------------------
-
-    st.subheader("💰 Revenue by Food Item")
-
-    item_revenue = (
-        df.groupby("item_name")["transaction_amount"]
-        .sum()
-        .sort_values(ascending=False)
-    )
-
-    st.bar_chart(item_revenue)
-
-    # --------------------------------------
-    # Transaction Type
-    # --------------------------------------
-
-    st.subheader("💳 Revenue by Transaction Type")
-
-    transaction_sales = (
-        df.groupby("transaction_type")["transaction_amount"]
-        .sum()
-    )
-
-    st.bar_chart(transaction_sales)
-
-    # --------------------------------------
-    # Item Type
-    # --------------------------------------
-
-    st.subheader("🍽️ Revenue by Item Type")
-
-    item_type_sales = (
-        df.groupby("item_type")["transaction_amount"]
-        .sum()
-    )
-
-    st.bar_chart(item_type_sales)
-
-    # --------------------------------------
-    # Time of Sale
-    # --------------------------------------
-
-    st.subheader("⏰ Sales by Time of Day")
-
-    time_sales = (
-        df.groupby("time_of_sale")["transaction_amount"]
-        .sum()
-    )
-
-    st.bar_chart(time_sales)
-
-    # --------------------------------------
-    # Daily Sales
-    # --------------------------------------
-
-    st.subheader("📅 Daily Sales Trend")
-
-    daily_sales = (
-        df.groupby("date")["transaction_amount"]
-        .sum()
-        .sort_index()
-    )
-
-    st.line_chart(daily_sales)
-
-
-# ==========================================
-# DEMAND PREDICTION
-# ==========================================
-
-elif page == "Demand Prediction":
-
-    st.header("🤖 Food Demand Prediction")
-
-    st.write(
-        "Select the food item and other conditions to predict expected demand."
-    )
-
-    # --------------------------------------
-    # Prepare ML Data
-    # --------------------------------------
-
-    X = df[
-        [
-            "item_name",
-            "item_type",
-            "item_price",
-            "transaction_type",
-            "time_of_sale",
-            "year",
-            "month",
-            "day_of_week"
-        ]
-    ]
-
-    y = df["quantity"]
-
-    categorical_features = [
-        "item_name",
-        "item_type",
-        "transaction_type",
-        "time_of_sale"
-    ]
-
-    numerical_features = [
-        "item_price",
-        "year",
-        "month",
-        "day_of_week"
-    ]
-
-    preprocessor = ColumnTransformer(
-        transformers=[
-            (
-                "categorical",
-                OneHotEncoder(handle_unknown="ignore"),
-                categorical_features
-            )
-        ],
-        remainder="passthrough"
-    )
-
-    model = RandomForestRegressor(
-        n_estimators=100,
-        random_state=42
-    )
-
-    pipeline = Pipeline(
-        steps=[
-            ("preprocessor", preprocessor),
-            ("model", model)
-        ]
-    )
-
-    # --------------------------------------
-    # Train Model
-    # --------------------------------------
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
-        test_size=0.20,
-        random_state=42
-    )
-
-    pipeline.fit(X_train, y_train)
-
-    # --------------------------------------
-    # Model Performance
-    # --------------------------------------
-
-    predictions = pipeline.predict(X_test)
-
-    mae = mean_absolute_error(y_test, predictions)
-    r2 = r2_score(y_test, predictions)
-
-    col1, col2 = st.columns(2)
-
-    col1.metric(
-        "MAE",
-        round(mae, 2)
-    )
-
-    col2.metric(
-        "R² Score",
-        round(r2, 2)
-    )
-
-    st.divider()
-
-    # --------------------------------------
-    # User Inputs
-    # --------------------------------------
-
-    st.subheader("🔮 Predict Food Demand")
-
-    col1, col2 = st.columns(2)
-
     with col1:
 
-        selected_item = st.selectbox(
-            "Select Food Item",
-            sorted(df["item_name"].unique())
-        )
-
-        selected_time = st.selectbox(
-            "Time of Sale",
-            sorted(df["time_of_sale"].unique())
+        st.metric(
+            "🧾 Total Orders",
+            total_orders
         )
 
     with col2:
 
-        selected_transaction = st.selectbox(
-            "Transaction Type",
-            sorted(df["transaction_type"].unique())
+        st.metric(
+            "🍔 Items Sold",
+            int(total_quantity)
         )
 
-        selected_price = st.number_input(
-            "Food Price",
-            min_value=1,
-            value=int(
-                df[
-                    df["item_name"] == selected_item
-                ]["item_price"].mean()
-            )
+    with col3:
+
+        st.metric(
+            "💰 Total Revenue",
+            f"₹{total_revenue:,.2f}"
         )
 
-    # --------------------------------------
-    # Item Type
-    # --------------------------------------
+    with col4:
 
-    selected_item_type = df[
-        df["item_name"] == selected_item
-    ]["item_type"].mode()[0]
+        st.metric(
+            "📈 Avg. Transaction",
+            f"₹{average_transaction:,.2f}"
+        )
 
-    # --------------------------------------
-    # Current Date Features
-    # --------------------------------------
+    st.divider()
 
-    selected_year = int(df["year"].max())
-    selected_month = int(df["month"].max())
+    # --------------------------------------------------------
+    # MOST POPULAR FOOD ITEMS
+    # --------------------------------------------------------
 
-    selected_day_of_week = 0
-
-    # --------------------------------------
-    # Prediction Data
-    # --------------------------------------
-
-    new_data = pd.DataFrame(
-        {
-            "item_name": [selected_item],
-            "item_type": [selected_item_type],
-            "item_price": [selected_price],
-            "transaction_type": [selected_transaction],
-            "time_of_sale": [selected_time],
-            "year": [selected_year],
-            "month": [selected_month],
-            "day_of_week": [selected_day_of_week]
-        }
+    st.subheader(
+        "🍴 Most Popular Food Items"
     )
 
-    # --------------------------------------
-    # Predict
-    # --------------------------------------
+    item_sales = (
+        df.groupby("item_name")["quantity"]
+        .sum()
+        .sort_values(
+            ascending=False
+        )
+    )
 
-    if st.button("🔮 Predict Demand"):
+    fig, ax = plt.subplots()
 
-        predicted_quantity = pipeline.predict(
-            new_data
-        )[0]
+    item_sales.plot(
+        kind="bar",
+        ax=ax
+    )
 
-        st.success(
-            f"Predicted Demand for {selected_item}: "
-            f"{predicted_quantity:.2f} units"
+    ax.set_xlabel(
+        "Food Item"
+    )
+
+    ax.set_ylabel(
+        "Quantity Sold"
+    )
+
+    ax.set_title(
+        "Food Items by Quantity Sold"
+    )
+
+    plt.xticks(
+        rotation=45,
+        ha="right"
+    )
+
+    plt.tight_layout()
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+
+# ============================================================
+# SALES ANALYSIS
+# ============================================================
+
+elif page == "Sales Analysis":
+
+    st.header("📈 Sales Analysis")
+
+    # --------------------------------------------------------
+    # DAILY REVENUE
+    # --------------------------------------------------------
+
+    st.subheader(
+        "💰 Daily Revenue"
+    )
+
+    daily_sales = (
+        df.groupby("date")[
+            "transaction_amount"
+        ]
+        .sum()
+        .reset_index()
+    )
+
+    fig, ax = plt.subplots()
+
+    ax.plot(
+        daily_sales["date"],
+        daily_sales["transaction_amount"]
+    )
+
+    ax.set_xlabel(
+        "Date"
+    )
+
+    ax.set_ylabel(
+        "Revenue (₹)"
+    )
+
+    ax.set_title(
+        "Daily Revenue Trend"
+    )
+
+    plt.xticks(
+        rotation=45
+    )
+
+    plt.tight_layout()
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # TRANSACTION TYPE
+    # --------------------------------------------------------
+
+    st.subheader(
+        "💳 Transaction Type"
+    )
+
+    transaction_data = (
+        df["transaction_type"]
+        .fillna("Unknown")
+        .value_counts()
+    )
+
+    fig, ax = plt.subplots()
+
+    transaction_data.plot(
+        kind="pie",
+        autopct="%1.1f%%",
+        ax=ax
+    )
+
+    ax.set_ylabel("")
+
+    ax.set_title(
+        "Transactions by Payment Type"
+    )
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # SALES BY ITEM TYPE
+    # --------------------------------------------------------
+
+    st.subheader(
+        "🍴 Sales by Food Type"
+    )
+
+    type_sales = (
+        df.groupby("item_type")[
+            "quantity"
+        ]
+        .sum()
+        .sort_values(
+            ascending=False
+        )
+    )
+
+    fig, ax = plt.subplots()
+
+    type_sales.plot(
+        kind="bar",
+        ax=ax
+    )
+
+    ax.set_xlabel(
+        "Food Type"
+    )
+
+    ax.set_ylabel(
+        "Quantity Sold"
+    )
+
+    ax.set_title(
+        "Quantity Sold by Food Type"
+    )
+
+    plt.xticks(
+        rotation=45,
+        ha="right"
+    )
+
+    plt.tight_layout()
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+
+# ============================================================
+# FOOD ANALYSIS
+# ============================================================
+
+elif page == "Food Analysis":
+
+    st.header("🍔 Food Item Analysis")
+
+    st.write(
+        "Select a food item to view its sales performance."
+    )
+
+    # --------------------------------------------------------
+    # FOOD ITEM SELECTION
+    # --------------------------------------------------------
+
+    food_items = sorted(
+        df["item_name"]
+        .dropna()
+        .unique()
+    )
+
+    selected_item = st.selectbox(
+        "🍴 Select Food Item",
+        food_items
+    )
+
+    # Filter selected food
+    item_df = df[
+        df["item_name"]
+        == selected_item
+    ]
+
+    # --------------------------------------------------------
+    # ITEM METRICS
+    # --------------------------------------------------------
+
+    total_item_quantity = item_df[
+        "quantity"
+    ].sum()
+
+    total_item_revenue = item_df[
+        "transaction_amount"
+    ].sum()
+
+    average_item_price = item_df[
+        "item_price"
+    ].mean()
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+
+        st.metric(
+            "📦 Total Quantity Sold",
+            int(total_item_quantity)
         )
 
-        st.info(
-            "This prediction is generated using the "
-            "Random Forest Machine Learning model."
+    with col2:
+
+        st.metric(
+            "💰 Total Revenue",
+            f"₹{total_item_revenue:,.2f}"
         )
 
+    with col3:
 
-# ==========================================
+        st.metric(
+            "🏷️ Average Price",
+            f"₹{average_item_price:,.2f}"
+        )
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # FOOD ITEM SALES TREND
+    # --------------------------------------------------------
+
+    st.subheader(
+        f"📊 Sales Trend — {selected_item}"
+    )
+
+    item_trend = (
+        item_df.groupby("date")[
+            "quantity"
+        ]
+        .sum()
+        .reset_index()
+    )
+
+    fig, ax = plt.subplots()
+
+    ax.plot(
+        item_trend["date"],
+        item_trend["quantity"]
+    )
+
+    ax.set_xlabel(
+        "Date"
+    )
+
+    ax.set_ylabel(
+        "Quantity Sold"
+    )
+
+    ax.set_title(
+        f"Sales Trend for {selected_item}"
+    )
+
+    plt.xticks(
+        rotation=45
+    )
+
+    plt.tight_layout()
+
+    st.pyplot(fig)
+
+    plt.close(fig)
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # ITEM INFORMATION
+    # --------------------------------------------------------
+
+    st.subheader(
+        "ℹ️ Food Item Information"
+    )
+
+    item_type = item_df[
+        "item_type"
+    ].mode()
+
+    if len(item_type) > 0:
+        item_category = item_type.iloc[0]
+    else:
+        item_category = "Unknown"
+
+    st.write(
+        f"**Food Item:** {selected_item}"
+    )
+
+    st.write(
+        f"**Food Type:** {item_category}"
+    )
+
+    st.write(
+        f"**Number of Transactions:** "
+        f"{len(item_df)}"
+    )
+
+
+# ============================================================
+# DEMAND PREDICTION
+# ============================================================
+
+elif page == "Demand Prediction":
+
+    st.header(
+        "🔮 Food Demand Prediction"
+    )
+
+    st.write(
+        "Select the food item, time period, and transaction "
+        "type to predict the expected food demand."
+    )
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # FOOD ITEM
+    # --------------------------------------------------------
+
+    food_items = sorted(
+        df["item_name"]
+        .dropna()
+        .unique()
+    )
+
+    selected_food = st.selectbox(
+        "🍔 Select Food Item",
+        food_items
+    )
+
+    # --------------------------------------------------------
+    # TIME PERIOD
+    # --------------------------------------------------------
+
+    selected_time = st.selectbox(
+        "🕐 Select Time Period",
+        [
+            "Morning",
+            "Afternoon",
+            "Evening",
+            "Night"
+        ]
+    )
+
+    # --------------------------------------------------------
+    # TRANSACTION TYPE
+    # --------------------------------------------------------
+
+    transaction_types = sorted(
+        df["transaction_type"]
+        .dropna()
+        .astype(str)
+        .unique()
+    )
+
+    # Add Unknown for missing transaction values
+    if "Unknown" not in transaction_types:
+
+        transaction_types.append(
+            "Unknown"
+        )
+
+    selected_transaction = st.selectbox(
+        "💳 Select Transaction Type",
+        transaction_types
+    )
+
+    st.write("")
+
+    # --------------------------------------------------------
+    # PREDICTION BUTTON
+    # --------------------------------------------------------
+
+    predict_button = st.button(
+        "🔮 Predict Demand",
+        use_container_width=True
+    )
+
+    if predict_button:
+
+        try:
+
+            # Call ML model
+            prediction = predict_demand(
+                df,
+                selected_food,
+                selected_time,
+                selected_transaction
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # PREDICTION RESULT
+            # ------------------------------------------------
+
+            st.subheader(
+                "📊 Prediction Result"
+            )
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+
+                st.metric(
+                    "Predicted Demand",
+                    f"{prediction} units"
+                )
+
+            with col2:
+
+                if prediction >= 15:
+
+                    demand_level = "🔥 High Demand"
+
+                elif prediction >= 8:
+
+                    demand_level = "📈 Medium Demand"
+
+                else:
+
+                    demand_level = "📉 Low Demand"
+
+                st.metric(
+                    "Demand Level",
+                    demand_level
+                )
+
+            st.success(
+                f"Expected demand for **{selected_food}** "
+                f"during **{selected_time}** is approximately "
+                f"**{prediction} units**."
+            )
+
+            # ------------------------------------------------
+            # INPUT SUMMARY
+            # ------------------------------------------------
+
+            st.subheader(
+                "📋 Prediction Details"
+            )
+
+            detail_col1, detail_col2, detail_col3 = (
+                st.columns(3)
+            )
+
+            with detail_col1:
+
+                st.write(
+                    f"🍔 **Food:** {selected_food}"
+                )
+
+            with detail_col2:
+
+                st.write(
+                    f"🕐 **Time:** {selected_time}"
+                )
+
+            with detail_col3:
+
+                st.write(
+                    f"💳 **Transaction:** "
+                    f"{selected_transaction}"
+                )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # STOCK RECOMMENDATION
+            # ------------------------------------------------
+
+            st.subheader(
+                "💡 Stock Recommendation"
+            )
+
+            recommended_stock = int(
+                np.ceil(prediction * 1.10)
+            ) if prediction > 0 else 0
+
+            if prediction >= 15:
+
+                st.write(
+                    f"🔥 **High demand expected.** "
+                    f"Prepare approximately **{recommended_stock} "
+                    f"units** to maintain sufficient stock."
+                )
+
+            elif prediction >= 8:
+
+                st.write(
+                    f"📈 **Moderate demand expected.** "
+                    f"Maintain approximately **{recommended_stock} "
+                    f"units** in stock."
+                )
+
+            else:
+
+                st.write(
+                    f"📉 **Low demand expected.** "
+                    f"Prepare around **{recommended_stock} "
+                    f"units** and avoid overstocking."
+                )
+
+        except Exception as e:
+
+            st.error(
+                f"Unable to predict demand: {e}"
+            )
+
+
+# ============================================================
 # FOOTER
-# ==========================================
+# ============================================================
 
-st.sidebar.divider()
+st.divider()
 
-st.sidebar.write(
-    "Canteen Sales Analytics & Food Demand Prediction"
-)
-
-st.sidebar.write(
-    "Python | Pandas | Scikit-learn | Streamlit"
+st.caption(
+    "Canteen Sales Analytics & Food Demand Prediction System | "
+    "Python for Data Science Mini Project | "
+    "Author: Shaily Kanani"
 )
